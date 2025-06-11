@@ -10,71 +10,81 @@ import time
 import queue
 import numpy as np
 
+# --- New Imports for Tray Icon ---
+from pystray import MenuItem as item, Icon
+from PIL import Image, ImageDraw
+
 # --- Configuration ---
 HOTKEY = {keyboard.Key.alt, keyboard.KeyCode.from_char("q")}
 AUDIO_FILENAME = "temp_recording.wav"
-SAMPLE_RATE = 44100  # Standard sample rate for audio
+SAMPLE_RATE = 44100
 
 # --- Load Environment Variables ---
 load_dotenv()
 try:
-    # This is the new way to initialize the OpenAI client since v1.0.0
     client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
     if not client.api_key:
-        raise ValueError("OPENAI_API_KEY not found in .env file or environment.")
+        raise ValueError("OPENAI_API_KEY not found.")
 except ValueError as e:
     print(f"Error: {e}")
-    print("Please make sure you have a .env file with your OPENAI_API_KEY.")
     exit()
 
 # --- State Management ---
-# We use a thread-safe queue to pass audio data from the callback to the main thread
 audio_queue = queue.Queue()
-# State tracks if we are currently recording and holds the stream object
-recording_state = [False, None]  # [is_recording, stream_object]
+recording_state = [False, None]
 keyboard_controller = KeyboardController()
 
-# --- Core Functions ---
+
+# --- Icon Creation Function ---
+def create_image(color1, color2):
+    """Creates a simple 64x64 icon for the tray."""
+    image = Image.new("RGB", (64, 64), color1)
+    dc = ImageDraw.Draw(image)
+    dc.rectangle((32, 0, 64, 64), fill=color2)
+    return image
 
 
+def create_circle_image(color):
+    """Creates a circular icon."""
+    width, height = 64, 64
+    image = Image.new("RGBA", (width, height), (0, 0, 0, 0))  # Transparent background
+    draw = ImageDraw.Draw(image)
+    # Draw a filled circle
+    draw.ellipse((4, 4, width - 4, height - 4), fill=color)
+    return image
+
+
+# Create idle (grey) and recording (red) icons
+icon_idle = create_circle_image("gray")
+icon_recording = create_circle_image("#ff4500")  # Tomato red
+
+
+# --- Core Functions (mostly unchanged) ---
 def record_audio():
-    """Records audio from the microphone using a callback to populate a queue."""
+    # Update icon to "recording"
+    icon.icon = icon_recording
     print("Starting recording...")
 
-    # This function is called by sounddevice for each new audio chunk
     def callback(indata, frames, time, status):
-        if status:
-            print(status)
         audio_queue.put(indata.copy())
 
-    # Start recording in a non-blocking stream
     stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, callback=callback)
-    recording_state[1] = stream  # Store the stream object to be able to stop it
+    recording_state[1] = stream
     stream.start()
-
     print("Recording... Press Alt+Q again to stop.")
 
 
 def stop_and_save_audio():
-    """Stops the recording stream and saves the audio from the queue to a WAV file."""
     if recording_state[1] and isinstance(recording_state[1], sd.InputStream):
         print("Stopping recording...")
         recording_state[1].stop()
         recording_state[1].close()
-
-        # Retrieve all audio chunks from the queue
         recorded_chunks = []
         while not audio_queue.empty():
             recorded_chunks.append(audio_queue.get())
-
         if not recorded_chunks:
-            print("Warning: No audio data was recorded.")
             return False
-
-        # Combine chunks into a single NumPy array
         full_recording = np.concatenate(recorded_chunks, axis=0)
-
-        # Save the recording to a WAV file
         wav.write(AUDIO_FILENAME, SAMPLE_RATE, full_recording)
         print(f"Audio saved to {AUDIO_FILENAME}")
         return True
@@ -82,7 +92,6 @@ def stop_and_save_audio():
 
 
 def transcribe_audio(filepath):
-    """Sends audio to OpenAI Whisper API and returns the text."""
     print("Transcribing audio...")
     try:
         with open(filepath, "rb") as audio_file:
@@ -97,44 +106,37 @@ def transcribe_audio(filepath):
 
 
 def type_text(text):
-    """Simulates typing the given text into the active window."""
     print(f"Typing out: {text}")
-    time.sleep(0.1)  # Small delay to allow you to switch focus if needed
+    time.sleep(0.1)
     keyboard_controller.type(text)
 
 
-# --- Hotkey Handler ---
-
-
+# --- Hotkey Handler (with icon update) ---
 def on_hotkey_press():
-    """The main function to be called when the hotkey is pressed."""
     if not recording_state[0]:
-        # --- Start Recording ---
         recording_state[0] = True
-        # Run recording in a separate thread to not block the listener
-        threading.Thread(target=record_audio).start()
+        threading.Thread(target=record_audio, daemon=True).start()
     else:
-        # --- Stop Recording and Process ---
         if stop_and_save_audio():
             transcribed_text = transcribe_audio(AUDIO_FILENAME)
             if transcribed_text:
                 type_text(transcribed_text)
-
-            # Clean up the temporary audio file
             if os.path.exists(AUDIO_FILENAME):
                 os.remove(AUDIO_FILENAME)
 
-        # Reset state for the next run
         recording_state[0] = False
         recording_state[1] = None
-        # Ensure the queue is empty for the next recording
         with audio_queue.mutex:
             audio_queue.queue.clear()
+
+        # Update icon back to "idle"
+        icon.icon = icon_idle
         print("\nReady. Press Alt+Q to start a new recording.")
 
 
-def main():
-    """Sets up and runs the global hotkey listener."""
+# --- Main Application Setup ---
+def setup_hotkey_listener():
+    """This will run in a background thread to listen for the hotkey."""
     current_keys = set()
 
     def on_press(key):
@@ -149,12 +151,31 @@ def main():
         except KeyError:
             pass
 
-    print("Wispr-like script is running...")
-    print("Press Alt+Q to start/stop recording.")
-
     with keyboard.Listener(on_press=on_press, on_release=on_release) as listener:
         listener.join()
 
 
+def quit_action(icon, item):
+    """Stops the listener and quits the app."""
+    icon.stop()
+    # This is a bit abrupt, but necessary to kill the daemon listener thread
+    os._exit(0)
+
+
+# Create the tray icon
+icon = Icon(
+    "WhisperShortcut",
+    icon=icon_idle,
+    title="Whisper Shortcut (Alt+Q)",
+    menu=(item("Quit", quit_action),),
+)
+
 if __name__ == "__main__":
-    main()
+    print("Starting Whisper Shortcut utility...")
+    # Run the keyboard listener in a background thread
+    listener_thread = threading.Thread(target=setup_hotkey_listener, daemon=True)
+    listener_thread.start()
+
+    # Run the tray icon on the main thread (this is a blocking call)
+    print("Tray icon is running. Right-click to quit.")
+    icon.run()
