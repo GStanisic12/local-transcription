@@ -4,13 +4,14 @@ import sounddevice as sd
 import scipy.io.wavfile as wav
 import openai
 from pynput import keyboard
-from pynput.keyboard import Controller as KeyboardController
+from pynput.keyboard import Controller as KeyboardController, Key
 from dotenv import load_dotenv
 import time
 import queue
 import numpy as np
 from pystray import MenuItem as item, Icon
 from PIL import Image, ImageDraw
+import pyperclip
 
 # --- Configuration ---
 HOTKEY = {keyboard.Key.alt, keyboard.KeyCode.from_char('q')}
@@ -94,10 +95,34 @@ def transcribe_audio(filepath):
         print(f"An error occurred during transcription: {e}")
         return None
 
-def type_text(text):
-    print(f"Typing out: {text}")
-    time.sleep(0.1)
-    keyboard_controller.type(text)
+def copy_and_paste_text(text):
+    """
+    Copies text to clipboard and attempts to paste it at the current cursor position.
+    Falls back to clipboard-only if pasting fails.
+    """
+    print(f"Processing text: {text}")
+    
+    # Always copy to clipboard first as a fallback
+    pyperclip.copy(text)
+    print("Text copied to clipboard!")
+    
+    # Attempt to paste automatically
+    try:
+        print("Attempting to paste at cursor position...")
+        time.sleep(0.1)  # Small delay to ensure clipboard is ready
+        
+        # Use Ctrl+V to paste
+        keyboard_controller.press(Key.ctrl)
+        keyboard_controller.press(keyboard.KeyCode.from_char('v'))
+        keyboard_controller.release(keyboard.KeyCode.from_char('v'))
+        keyboard_controller.release(Key.ctrl)
+        
+        print("✓ Text pasted successfully at cursor position!")
+        return True
+        
+    except Exception as e:
+        print(f"⚠ Auto-paste failed ({e}), but text is available in clipboard for manual paste (Ctrl+V)")
+        return False
 
 # --- Hotkey Handler (with new processing state) ---
 def on_hotkey_press():
@@ -109,24 +134,24 @@ def on_hotkey_press():
         if stop_and_save_audio():
             # <<< NEW: Change icon to "processing" blue
             icon.icon = icon_processing
-            print("Processing... (transcribing and typing)")
+            print("Processing... (transcribing and attempting to paste)")
 
             transcribed_text = transcribe_audio(AUDIO_FILENAME)
             if transcribed_text:
-                type_text(transcribed_text)
+                copy_and_paste_text(transcribed_text)
             
             if os.path.exists(AUDIO_FILENAME):
                 os.remove(AUDIO_FILENAME)
-        
-        # Reset state for the next run
-        recording_state[0] = False
-        recording_state[1] = None
-        with audio_queue.mutex:
-            audio_queue.queue.clear()
-        
-        # <<< UPDATED: Change icon back to "idle" grey
-        icon.icon = icon_idle
-        print("\nReady. Press Alt+Q to start a new recording.")
+            
+            # Reset state for the next run
+            recording_state[0] = False
+            recording_state[1] = None
+            with audio_queue.mutex:
+                audio_queue.queue.clear()
+            
+            # Change icon back to "idle" grey after clipboard is ready
+            icon.icon = icon_idle
+            print("\nReady. Press Alt+Q to start a new recording.")
 
 # --- Main Application Setup ---
 def setup_hotkey_listener():
