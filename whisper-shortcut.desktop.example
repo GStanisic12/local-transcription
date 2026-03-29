@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Whisper Shortcut
+Comment=Voice-to-text using Alt+Q shortcut
+Exec=/CHANGE/THIS/PATH/.venv/bin/python /CHANGE/THIS/PATH/whisper_shortcut.py
+Icon=applications-multimedia
+Terminal=false
+StartupNotify=false
+Categories=Utility;Audio;
+Keywords=voice;speech;transcription;whisper;
