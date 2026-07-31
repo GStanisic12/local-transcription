@@ -108,7 +108,7 @@ def transcribe_audio(filepath):
     try:
         with open(filepath, "rb") as audio_file:
             transcription = client.audio.transcriptions.create(
-                model="gpt-4o-mini-transcribe", file=audio_file
+                model="gpt-transcribe", file=audio_file
             )
         print("Transcription successful.")
         return transcription.text
